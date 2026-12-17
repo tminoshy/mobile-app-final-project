@@ -17,18 +17,27 @@ class ReportsScreen extends ConsumerStatefulWidget {
 
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   DateTime month = DateTime.now();
+  String get currency => ref.read(appProvider).workspace.viewCurrency;
   DateTime? compare;
   @override
   Widget build(BuildContext context) {
     final w = ref.watch(appProvider).workspace;
     final expenses = w.entries
-        .where((e) => e.type == 'expense' && sameMonth(e.occurredAt, month))
+        .where(
+          (e) =>
+              e.type == 'expense' &&
+              e.currency == currency &&
+              sameMonth(e.occurredAt, month),
+        )
         .toList();
     final total = sumEntries(expenses);
     final compared = compare ?? DateTime(month.year, month.month - 1);
     final previous = sumEntries(
       w.entries.where(
-        (e) => e.type == 'expense' && sameMonth(e.occurredAt, compared),
+        (e) =>
+            e.type == 'expense' &&
+            e.currency == currency &&
+            sameMonth(e.occurredAt, compared),
       ),
     );
     final totals = <String, int>{};
@@ -45,13 +54,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       children: [
         MonthSwitcher(
           month: month,
-          onChanged: (m) => setState(() => month = m),
+          onChanged: (m) => setState(() {
+            month = m;
+            compare = null;
+          }),
         ),
+        CurrencyPicker(
+          value: currency,
+          onChanged: (v) async {
+            await ref.read(appProvider).workspace.transaction((d) {
+              d.settings['viewCurrency'] = v;
+            });
+            if (mounted) setState(() {});
+          },
+        ),
+        const SizedBox(height: 12),
         FTCard(
           children: [
             const Caption('TOTAL SPENDING'),
             const SizedBox(height: 8),
-            AmountText(total, size: 32),
+            AmountText(total, currency: currency, size: 32),
             const SizedBox(height: 8),
             Caption(
               '${expenses.length} expenses · Includes your own shares of group expenses',
@@ -83,7 +105,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                             ),
                           ),
                           Text(
-                            '${Money.format(sorted[i].value)} · ${(sorted[i].value * 100 / total).round()}%',
+                            '${Money.format(sorted[i].value, currency: currency)} · ${(sorted[i].value * 100 / total).round()}%',
                             style: const TextStyle(fontSize: 12),
                           ),
                         ],
@@ -114,7 +136,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text(DateFormat.yMMMM().format(compared)),
               subtitle: const Caption('Tap to choose a comparison month'),
-              trailing: AmountText(previous, size: 20),
+              trailing: AmountText(previous, currency: currency, size: 20),
               onTap: () async {
                 final chosen = await showDatePicker(
                   context: context,
@@ -132,7 +154,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             Text(
               previous == 0
                   ? 'No spending in the comparison month'
-                  : '${Money.format((total - previous).abs())} ${total >= previous ? 'more' : 'less'} · ${((total - previous).abs() * 100 / previous).round()}%',
+                  : '${Money.format((total - previous).abs(), currency: currency)} ${total >= previous ? 'more' : 'less'} · ${((total - previous).abs() * 100 / previous).round()}%',
               style: TextStyle(
                 fontWeight: FontWeight.w600,
                 color: total > previous ? FTColors.danger : FTColors.success,
@@ -140,7 +162,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             ),
             const SizedBox(height: 8),
             const Caption(
-              'Repayments and income are excluded from spending reports.',
+              'Totals include only the selected currency. No exchange conversion is applied. Repayments and income are excluded.',
             ),
           ],
         ),

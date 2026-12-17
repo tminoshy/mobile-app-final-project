@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../groups/group_currency.dart';
 import '../../core/money/money.dart';
 import '../../core/widgets/common.dart';
 import '../groups/group_screens.dart';
@@ -35,6 +36,7 @@ class _CorrectionDetailScreenState
         },
         builder: (context, value, reload) {
           final c = asMap(value['correction']), g = asMap(value['group']);
+          final currency = groupCurrency(g);
           final status = (c['status'] ?? 'pending').toString().toLowerCase();
           final before = asMap(c['previous'] ?? c['before']),
               after = asMap(c['proposed'] ?? c['after']);
@@ -96,6 +98,7 @@ class _CorrectionDetailScreenState
               KeyValueCard({
                 'Previous total': Money.format(
                   Money.fromJson(before['totalAmount'] ?? c['oldTotalAmount']),
+                  currency: currency,
                 ),
                 'Proposed total': (c['type'] == 'cancellation')
                     ? 'Cancelled'
@@ -103,6 +106,7 @@ class _CorrectionDetailScreenState
                         Money.fromJson(
                           after['totalAmount'] ?? c['newTotalAmount'],
                         ),
+                        currency: currency,
                       ),
                 'Reason': c['reason']?.toString() ?? '',
                 if (c['rejectionNote'] != null)
@@ -126,12 +130,13 @@ class _CorrectionDetailScreenState
                               'Member')
                           .toString(),
                       subtitle:
-                          '${s['previousAmount'] == null ? 'Not included' : Money.format(Money.fromJson(s['previousAmount'] ?? s['oldAmount'] ?? s['beforeAmount']))} → ${s['proposedAmount'] == null ? 'Not included' : Money.format(Money.fromJson(s['proposedAmount'] ?? s['newAmount'] ?? s['afterAmount']))}',
+                          '${s['previousAmount'] == null ? 'Not included' : Money.format(Money.fromJson(s['previousAmount'] ?? s['oldAmount'] ?? s['beforeAmount']), currency: currency)} → ${s['proposedAmount'] == null ? 'Not included' : Money.format(Money.fromJson(s['proposedAmount'] ?? s['newAmount'] ?? s['afterAmount']), currency: currency)}',
                       trailing: effect == null
                           ? null
                           : AmountText(
                               Money.fromJson(effect['projectedBalance']) -
                                   Money.fromJson(effect['currentBalance']),
+                              currency: currency,
                               signed: true,
                               size: 14,
                             ),
@@ -154,8 +159,7 @@ class _CorrectionDetailScreenState
                               a['name'] ??
                               'Member')
                           .toString(),
-                      subtitle:
-                          (a['rejectionNote'] ?? a['note'])?.toString(),
+                      subtitle: (a['rejectionNote'] ?? a['note'])?.toString(),
                       trailing: StatusBadge(
                         a['status']?.toString() ?? 'No response',
                       ),

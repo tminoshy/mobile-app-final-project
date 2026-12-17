@@ -496,16 +496,18 @@ class AmountText extends StatelessWidget {
   final double size;
   final Color? color;
   final bool signed;
+  final String currency;
   const AmountText(
     this.cents, {
     super.key,
     this.size = 24,
     this.color,
     this.signed = false,
+    this.currency = 'USD',
   });
   @override
   Widget build(BuildContext context) => Text(
-    Money.format(cents, signed: signed),
+    Money.format(cents, signed: signed, currency: currency),
     style: TextStyle(fontSize: size, fontWeight: FontWeight.w700, color: color),
   );
 }
@@ -654,5 +656,62 @@ class PersonRow extends StatelessWidget {
     ),
     subtitle: subtitle == null ? null : Caption(subtitle!),
     trailing: trailing,
+  );
+}
+
+class CurrencyPicker extends StatelessWidget {
+  final String value;
+  final ValueChanged<String>? onChanged;
+  const CurrencyPicker({super.key, required this.value, this.onChanged});
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const FieldLabel('Currency'),
+      DropdownButtonFormField<String>(
+        key: ValueKey(value),
+        initialValue: value,
+        isExpanded: true,
+        items: Currency.supported
+            .map(
+              (c) => DropdownMenuItem(
+                value: c.code,
+                child: Text(
+                  '${c.code} · ${c.name}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: onChanged == null ? null : (v) => onChanged!(v!),
+      ),
+    ],
+  );
+}
+
+class MonthlyRepeatField extends StatelessWidget {
+  final bool value;
+  final DateTime date;
+  final ValueChanged<bool> onChanged;
+  final bool group;
+  const MonthlyRepeatField({
+    super.key,
+    required this.value,
+    required this.date,
+    required this.onChanged,
+    this.group = false,
+  });
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    title: const Text('Repeat every month'),
+    subtitle: Text(
+      value
+          ? 'Day ${date.day} each month (last day in shorter months). '
+                '${group ? 'Created when this device is online.' : 'Created when you open the app.'}'
+          : 'For rent, subscriptions, utilities, and other fixed expenses.',
+    ),
+    value: value,
+    onChanged: onChanged,
   );
 }

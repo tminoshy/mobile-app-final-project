@@ -99,7 +99,7 @@ class NotificationService {
               ? '${bucket.name} is over target'
               : '${bucket.name} reached 80%',
           'body':
-              '${Money.format(stats.spent)} of ${Money.format(bucket.target)} this month.',
+              '${Money.format(stats.spent, currency: bucket.currency)} of ${Money.format(bucket.target, currency: bucket.currency)} this month.',
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'read': false,
           'local': true,
@@ -111,6 +111,11 @@ class NotificationService {
     await workspace.transaction((d) {
       for (final n in pending) {
         d.alerts.add(n['id'] as String);
+        if ((n['id'] as String).endsWith(':100')) {
+          d.alerts.add(
+            (n['id'] as String).replaceFirst(RegExp(r':100$'), ':80'),
+          );
+        }
         d.notificationCache[n['id']] = n;
       }
     });

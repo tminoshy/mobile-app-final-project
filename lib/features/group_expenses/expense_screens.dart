@@ -5,15 +5,23 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models.dart';
+import '../groups/group_currency.dart';
 import '../../core/money/money.dart';
 import '../../core/widgets/common.dart';
 import '../groups/group_screens.dart';
 import '../session/app_controller.dart';
+import '../recurring/recurring_expense.dart';
 
 class SharedExpenseFormScreen extends ConsumerStatefulWidget {
   final String groupId;
   final String? expenseId;
-  const SharedExpenseFormScreen(this.groupId, {super.key, this.expenseId});
+  final bool monthly;
+  const SharedExpenseFormScreen(
+    this.groupId, {
+    super.key,
+    this.expenseId,
+    this.monthly = false,
+  });
   @override
   ConsumerState<SharedExpenseFormScreen> createState() =>
       _SharedExpenseFormScreenState();
@@ -29,7 +37,8 @@ class _SharedExpenseFormScreenState
   final exact = <String, TextEditingController>{};
   Set<String> participants = {};
   String? payer;
-  String method = 'equal';
+  String method = 'equal', currency = 'USD';
+  bool repeat = false;
   DateTime date = DateTime.now();
   Json? group, original, preview, draft;
   bool initialized = false;
@@ -50,6 +59,8 @@ class _SharedExpenseFormScreenState
     }
     if (!initialized) {
       initialized = true;
+      repeat = widget.monthly;
+      currency = groupCurrency(group!);
       final members = asList(group!['members']);
       participants = members
           .where(
@@ -66,12 +77,12 @@ class _SharedExpenseFormScreenState
         title.text = titleOf(e);
         amount.text = Money.input(
           Money.fromJson(e['totalAmount'] ?? e['amount']),
+          currency: currency,
         );
         category.text = e['category']?.toString() ?? '';
         note.text = e['note']?.toString() ?? '';
-        payer =
-            (e['payerUserId'] ?? asMap(e['payer'])['userId'] ?? payer)
-                .toString();
+        payer = (e['payerUserId'] ?? asMap(e['payer'])['userId'] ?? payer)
+            .toString();
         if (e['occurredAt'] != null) {
           date = parseUtc(e['occurredAt'].toString()).toLocal();
         }
@@ -83,7 +94,10 @@ class _SharedExpenseFormScreenState
         if (method != 'equal') method = 'exact';
         for (final s in shares) {
           exact[(s['userId'] ?? s['id']).toString()] = TextEditingController(
-            text: Money.input(Money.fromJson(s['amount'] ?? s['shareAmount'])),
+            text: Money.input(
+              Money.fromJson(s['amount'] ?? s['shareAmount']),
+              currency: currency,
+            ),
           );
         }
       }
@@ -98,7 +112,13 @@ class _SharedExpenseFormScreenState
   }
 
   Json buildDraft() {
-    final total = Money.parse(amount.text);
+    final total = Money.parse(amount.text, currency: currency);
+    final now = DateTime.now();
+    if (!correction && repeat && date.isBefore(DateTime(now.year, now.month))) {
+      throw const FormatException(
+        'Monthly group expenses must start in this month or later.',
+      );
+    }
     if (title.text.trim().isEmpty || title.text.length > 150) {
       throw const FormatException('Add a title of 1–150 characters.');
     }
@@ -106,10 +126,10 @@ class _SharedExpenseFormScreenState
       throw const FormatException('Choose a payer and participants.');
     }
     final shares = method == 'equal'
-        ? equalSplit(total, participants.toList())
+        ? equalSplit(total, participants.toList(), currency: currency)
         : {
             for (final id in participants)
-              id: Money.parse(exact[id]!.text, allowZero: true),
+              id: Money.parse(exact[id]!.text, currency: currency),
           };
     validateExactSplit(total, shares);
     if (correction && reason.text.trim().isEmpty) {
@@ -119,16 +139,20 @@ class _SharedExpenseFormScreenState
     }
     return {
       'title': title.text.trim(),
+      'currency': currency,
       'totalAmount': Money.toJson(total),
       'occurredAt': date.toUtc().toIso8601String(),
       'category': category.text.trim(),
       'payerUserId': payer,
-      'splitMethod': method,
+      'splitMethod': method == 'equal' && Currency.of(currency).decimals == 0
+          ? 'exact'
+          : method,
       'participants': [
         for (final id in participants)
           {
             'userId': id,
-            if (method == 'exact') 'amount': Money.toJson(shares[id]!),
+            if (method == 'exact' || Currency.of(currency).decimals == 0)
+              'amount': Money.toJson(shares[id]!),
           },
       ],
       'note': note.text.trim(),
@@ -147,6 +171,7 @@ class _SharedExpenseFormScreenState
           'baseVersion': d['baseVersion'],
           'proposed': {
             'title': d['title'],
+            'currency': d['currency'],
             'totalAmount': d['totalAmount'],
             'occurredAt': d['occurredAt'],
             'category': d['category'],
@@ -164,7 +189,11 @@ class _SharedExpenseFormScreenState
     // preview as {shares:[{user,previousAmount,proposedAmount}]}.
     final shares = asList(p['splits'] ?? p['shares'] ?? p['participants']);
     final total = Money.fromJson(d['totalAmount']);
-    final fallback = equalSplit(total, participants.toList());
+    final fallback = equalSplit(
+      total,
+      participants.toList(),
+      currency: currency,
+    );
     return PageBody(
       children: [
         const StatePanel(
@@ -174,7 +203,7 @@ class _SharedExpenseFormScreenState
         ),
         KeyValueCard({
           'Expense': d['title'].toString(),
-          'Total': Money.format(total),
+          'Total': Money.format(total, currency: currency),
           'Method': method == 'equal' ? 'Equal split' : 'Exact amounts',
           'Date': DateFormat.yMMMd().format(date),
         }),
@@ -202,6 +231,7 @@ class _SharedExpenseFormScreenState
                     Money.fromJson(
                       s['amount'] ?? s['shareAmount'] ?? s['proposedAmount'],
                     ),
+                    currency: currency,
                     size: 16,
                   ),
                 );
@@ -210,14 +240,15 @@ class _SharedExpenseFormScreenState
               ...participants.map((uid) {
                 final member = asList(
                   group!['members'],
-                ).firstWhere((m) => app.groups.memberId(m) == uid);
+                ).where((m) => app.groups.memberId(m) == uid).firstOrNull;
                 return PersonRow(
-                  app.groups.memberName(member),
+                  member == null ? 'Member' : app.groups.memberName(member),
                   subtitle: uid == app.userId ? 'You' : null,
                   trailing: AmountText(
                     method == 'equal'
                         ? fallback[uid]!
-                        : Money.parse(exact[uid]!.text, allowZero: true),
+                        : Money.parse(exact[uid]!.text, currency: currency),
+                    currency: currency,
                     size: 16,
                   ),
                 );
@@ -227,14 +258,18 @@ class _SharedExpenseFormScreenState
         if (Money.fromJson(p['roundingAdjustmentTotal']) != 0)
           StatePanel(
             'Rounding adjustment',
-            detail: Money.format(Money.fromJson(p['roundingAdjustmentTotal'])),
+            detail: Money.format(
+              Money.fromJson(p['roundingAdjustmentTotal']),
+              currency: currency,
+            ),
           ),
         if (correction)
           KeyValueCard({
             'Previous total': Money.format(
               Money.fromJson(original!['totalAmount'] ?? original!['amount']),
+              currency: currency,
             ),
-            'Proposed total': Money.format(total),
+            'Proposed total': Money.format(total, currency: currency),
             'Reason': reason.text.trim(),
           }),
         const StatePanel(
@@ -243,11 +278,32 @@ class _SharedExpenseFormScreenState
               'Balances change through shared expenses and confirmed repayments.',
         ),
         ActionButton(
-          correction ? 'Send correction request' : 'Save shared expense',
+          correction
+              ? 'Send correction request'
+              : repeat
+              ? 'Save monthly expense'
+              : 'Save shared expense',
           onPressed: () async {
             final path = correction
                 ? '/groups/${widget.groupId}/expenses/${widget.expenseId}/corrections'
                 : '/groups/${widget.groupId}/expenses';
+            if (repeat && !correction) {
+              await app.workspace.saveRecurring(
+                RecurringExpense(
+                  id: newId(),
+                  currency: currency,
+                  day: date.day,
+                  next: date,
+                  payload: d,
+                  groupId: widget.groupId,
+                ),
+              );
+              await app.refresh();
+              if (mounted) {
+                context.pushReplacement('/groups/${widget.groupId}/recurring');
+              }
+              return;
+            }
             final result = asMap(await app.groups.submit(path, wireBody(d)));
             await app.refresh();
             if (mounted) {
@@ -276,7 +332,9 @@ class _SharedExpenseFormScreenState
 
   Widget form() {
     final app = ref.read(appProvider);
-    final members = asList(group!['members']);
+    final members = asList(
+      group!['members'],
+    ).where((m) => activeMember(m) || correction).toList();
     if (!fullAccess(group!)) {
       return const PageBody(
         children: [StatePanel('This group is read-only', tone: 'warning')],
@@ -297,6 +355,7 @@ class _SharedExpenseFormScreenState
           hint: '0.00',
           keyboard: const TextInputType.numberWithOptions(decimal: true),
         ),
+        CurrencyPicker(value: currency),
         const FieldLabel('Date'),
         OutlinedButton.icon(
           icon: const Icon(LucideIcons.calendar, size: 18),
@@ -344,6 +403,7 @@ class _SharedExpenseFormScreenState
               .map(
                 (m) => DropdownMenuItem(
                   value: app.groups.memberId(m),
+                  enabled: activeMember(m),
                   child: Text(app.groups.memberName(m)),
                 ),
               )
@@ -369,17 +429,20 @@ class _SharedExpenseFormScreenState
                 title: Text(app.groups.memberName(m)),
                 subtitle: uid == app.userId ? const Caption('You') : null,
                 value: participants.contains(uid),
-                onChanged: (s) => setState(() {
-                  if (s == true) {
-                    participants.add(uid);
-                  } else {
-                    participants.remove(uid);
-                  }
-                }),
+                onChanged: !activeMember(m)
+                    ? null
+                    : (s) => setState(() {
+                        if (s == true) {
+                          participants.add(uid);
+                        } else {
+                          participants.remove(uid);
+                        }
+                      }),
               ),
               if (method == 'exact' && participants.contains(uid))
                 TextField(
                   controller: exact[uid],
+                  enabled: activeMember(m),
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
@@ -388,6 +451,13 @@ class _SharedExpenseFormScreenState
             ],
           );
         }),
+        if (!correction)
+          MonthlyRepeatField(
+            value: repeat,
+            date: date,
+            group: true,
+            onChanged: (v) => setState(() => repeat = v),
+          ),
         LabeledField('Shared note (optional)', note, lines: 3),
         if (correction) LabeledField('Reason for correction', reason, lines: 3),
         ActionButton(
@@ -465,6 +535,7 @@ class _SharedExpenseDetailScreenState
         },
         builder: (context, value, reload) {
           final e = asMap(value['expense']), g = asMap(value['group']);
+          final currency = groupCurrency(g);
           final full = fullAccess(g);
           final creator =
               (e['createdByUserId'] ??
@@ -485,6 +556,7 @@ class _SharedExpenseDetailScreenState
               Center(
                 child: AmountText(
                   Money.fromJson(e['totalAmount'] ?? e['amount']),
+                  currency: currency,
                   size: 32,
                 ),
               ),
@@ -537,6 +609,7 @@ class _SharedExpenseDetailScreenState
                     subtitle: uid == app.userId ? 'You' : null,
                     trailing: AmountText(
                       Money.fromJson(s['amount'] ?? s['shareAmount']),
+                      currency: currency,
                       size: 16,
                     ),
                   );
@@ -544,7 +617,10 @@ class _SharedExpenseDetailScreenState
               ),
               if (personal != null) ...[
                 KeyValueCard({
-                  'Your share': Money.format(personal.amount),
+                  'Your share': Money.format(
+                    personal.amount,
+                    currency: personal.currency,
+                  ),
                   'Personal category': app.workspace.categoryName(
                     personal.categoryId,
                   ),

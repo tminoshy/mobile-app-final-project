@@ -1,0 +1,15 @@
+# Development-only overlay: seed fixtures automatically after API startup.
+services:
+  demo-seed:
+    image: python:3.13-slim
+    working_dir: /seed
+    volumes:
+      - ./tool/seed_demo.py:/seed/seed_demo.py:ro
+    environment:
+      API_BASE_URL: http://backend:8080
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo12345!}
+    command: [python, -u, seed_demo.py]
+    depends_on:
+      backend:
+        condition: service_started
+    restart: 'no'

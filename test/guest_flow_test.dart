@@ -47,4 +47,42 @@ void main() {
       await tester.pump();
     },
   );
+  testWidgets('guest creates and pauses a monthly VND expense', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final workspace = Workspace(MemoryWorkspaceStore());
+    await workspace.initialize();
+    await workspace.transaction((d) => d.settings['welcomeSeen'] = true);
+    final controller = AppController(workspace, DioApi(SecureStore()));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appProvider.overrideWith((ref) => controller)],
+        child: const FinanceApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Monthly expenses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add monthly expense'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '3500000');
+    await tester.enterText(fields.at(1), 'Monthly rent');
+    await tester.ensureVisible(find.text('Save entry'));
+    await tester.tap(find.text('Save entry'));
+    await tester.pumpAndSettle();
+    expect(workspace.entries.single.currency, 'VND');
+    expect(workspace.entries.single.amount, 350000000);
+    expect(workspace.recurring.single.name, 'Monthly rent');
+    expect(find.text('3,500,000 VND'), findsOneWidget);
+    await tester.ensureVisible(find.text('Active'));
+    await tester.tap(find.text('Active'));
+    await tester.pumpAndSettle();
+    expect(workspace.recurring.single.enabled, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }

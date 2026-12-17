@@ -3,3 +3,6 @@
 !backend/**
 backend/.git
 backend/target
+
+backend/build
+backend/.gradle

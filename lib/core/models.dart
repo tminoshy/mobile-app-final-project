@@ -48,26 +48,34 @@ class Category {
 }
 
 class Bucket {
-  final String id, name;
+  final String id, name, currency;
   final int target;
   final List<String> categoryIds;
-  const Bucket(this.id, this.name, this.target, this.categoryIds);
+  const Bucket(
+    this.id,
+    this.name,
+    this.target,
+    this.categoryIds, {
+    this.currency = 'USD',
+  });
   factory Bucket.fromJson(Json j) => Bucket(
     j['id'] as String,
     j['name'] as String,
     Money.fromJson(j['monthlyTarget']),
     List<String>.from(j['categoryIds'] ?? []),
+    currency: (j['currency'] ?? 'USD') as String,
   );
   Json toJson() => {
     'id': id,
     'name': name,
     'monthlyTarget': Money.toJson(target),
+    'currency': currency,
     'categoryIds': categoryIds,
   };
 }
 
 class Entry {
-  final String id, type, name, categoryId;
+  final String id, type, name, categoryId, currency;
   final int amount;
   final DateTime occurredAt;
   final String? bucketId, note;
@@ -82,6 +90,7 @@ class Entry {
     required this.categoryId,
     this.bucketId,
     this.note,
+    this.currency = 'USD',
     this.isShared = false,
     this.shared = const {},
   });
@@ -90,6 +99,8 @@ class Entry {
     type: (j['type'] as String).toLowerCase(),
     name: (j['name'] ?? j['title'] ?? '') as String,
     amount: Money.fromJson(j['amount']),
+    currency:
+        (j['currency'] ?? asMap(j['shared'])['currency'] ?? 'USD') as String,
     occurredAt: parseUtc(j['occurredAt'] as String),
     categoryId: j['categoryId'] as String,
     bucketId: j['bucketId'] as String?,
@@ -102,6 +113,7 @@ class Entry {
     'type': type,
     'name': name,
     'amount': Money.toJson(amount),
+    'currency': currency,
     'occurredAt': occurredAt.toUtc().toIso8601String(),
     'categoryId': categoryId,
     'bucketId': type == 'income' ? null : bucketId,
@@ -120,6 +132,7 @@ class BucketStats {
           .where(
             (e) =>
                 e.type == 'expense' &&
+                e.currency == bucket.currency &&
                 e.bucketId == bucket.id &&
                 sameMonth(e.occurredAt, month),
           )
@@ -128,6 +141,7 @@ class BucketStats {
         all.where(
           (e) =>
               e.type == 'expense' &&
+              e.currency == bucket.currency &&
               e.bucketId == bucket.id &&
               sameMonth(e.occurredAt, month),
         ),
@@ -136,12 +150,18 @@ class BucketStats {
         all.where(
           (e) =>
               e.type == 'expense' &&
+              e.currency == bucket.currency &&
               e.bucketId == bucket.id &&
               sameMonth(e.occurredAt, DateTime(month.year, month.month - 1)),
         ),
       ),
       totalSpending = sumEntries(
-        all.where((e) => e.type == 'expense' && sameMonth(e.occurredAt, month)),
+        all.where(
+          (e) =>
+              e.type == 'expense' &&
+              e.currency == bucket.currency &&
+              sameMonth(e.occurredAt, month),
+        ),
       );
   double get ratio => bucket.target > 0 ? spent / bucket.target : 0;
   int get remaining => bucket.target - spent;
@@ -164,7 +184,7 @@ Map<String, int> pendingBucketThresholds(
   Set<String> seen,
 ) {
   final result = <String, int>{};
-  for (final threshold in [80, 100]) {
+  for (final threshold in stats.spent > stats.bucket.target ? [100] : [80]) {
     final reached = threshold == 100
         ? stats.spent > stats.bucket.target
         : stats.spent * 100 >= stats.bucket.target * 80;
@@ -174,9 +194,25 @@ Map<String, int> pendingBucketThresholds(
   return result;
 }
 
-List<Bucket> matchingBuckets(Iterable<Bucket> buckets, String categoryId) =>
-    buckets.where((b) => b.categoryIds.contains(categoryId)).toList();
-Map<String, int> equalSplit(int total, List<String> participantIds) {
+List<Bucket> matchingBuckets(
+  Iterable<Bucket> buckets,
+  String categoryId, {
+  String? currency,
+}) => buckets
+    .where(
+      (b) =>
+          b.categoryIds.contains(categoryId) &&
+          (currency == null || b.currency == currency),
+    )
+    .toList();
+Map<String, int> equalSplit(
+  int total,
+  List<String> participantIds, {
+  String currency = 'USD',
+}) {
+  final unit = Currency.of(currency).decimals == 0 ? 100 : 1;
+  if (total % unit != 0) throw FormatException('Invalid amount for $currency.');
+  final units = total ~/ unit;
   if (total <= 0 ||
       participantIds.isEmpty ||
       participantIds.toSet().length != participantIds.length) {
@@ -187,15 +223,19 @@ Map<String, int> equalSplit(int total, List<String> participantIds) {
   return {
     for (var i = 0; i < participantIds.length; i++)
       participantIds[i]:
-          total ~/ participantIds.length +
-          (i < total % participantIds.length ? 1 : 0),
+          (units ~/ participantIds.length +
+              (i < units % participantIds.length ? 1 : 0)) *
+          unit,
   };
 }
 
 void validateExactSplit(int total, Map<String, int> shares) {
-  if (shares.isEmpty ||
-      shares.values.any((v) => v < 0) ||
-      shares.values.fold(0, (a, b) => a + b) != total) {
+  if (shares.values.any((v) => v <= 0)) {
+    throw const FormatException(
+      "Each participant's share must be greater than zero.",
+    );
+  }
+  if (shares.isEmpty || shares.values.fold(0, (a, b) => a + b) != total) {
     throw const FormatException('Participant shares must add up to the total.');
   }
 }

@@ -17,6 +17,7 @@ import 'features/notifications/notifications_screen.dart';
 import 'features/repayments/repayment_screens.dart';
 import 'features/reports/reports_screen.dart';
 import 'features/session/app_controller.dart';
+import 'features/recurring/recurring_screen.dart';
 
 class FinanceApp extends ConsumerStatefulWidget {
   const FinanceApp({super.key});
@@ -95,7 +96,18 @@ class _FinanceAppState extends ConsumerState<FinanceApp>
         ),
         GoRoute(
           path: '/entries/new',
-          builder: (context, state) => const EntryFormScreen(),
+          builder: (context, state) => EntryFormScreen(
+            monthly: state.uri.queryParameters['monthly'] == 'true',
+          ),
+        ),
+        GoRoute(
+          path: '/recurring',
+          builder: (context, state) => const RecurringScreen(),
+        ),
+        GoRoute(
+          path: '/groups/:id/recurring',
+          builder: (context, state) =>
+              RecurringScreen(groupId: state.pathParameters['id']),
         ),
         GoRoute(
           path: '/entries/:id/edit',
@@ -159,8 +171,10 @@ class _FinanceAppState extends ConsumerState<FinanceApp>
         ),
         GoRoute(
           path: '/groups/:id/expenses/new',
-          builder: (context, state) =>
-              SharedExpenseFormScreen(state.pathParameters['id']!),
+          builder: (context, state) => SharedExpenseFormScreen(
+            state.pathParameters['id']!,
+            monthly: state.uri.queryParameters['monthly'] == 'true',
+          ),
         ),
         GoRoute(
           path: '/groups/:id/expenses/:eid/correct',
@@ -335,6 +349,11 @@ class TabScaffold extends ConsumerWidget {
       appBar: AppBar(
         title: Text(titles[shell.currentIndex]),
         actions: [
+          IconButton(
+            tooltip: 'Monthly expenses',
+            icon: const Icon(LucideIcons.repeat, size: 20),
+            onPressed: () => context.push('/recurring'),
+          ),
           IconButton(
             tooltip:
                 'Notifications${app.notifications.unread > 0 ? ' · ${app.notifications.unread} unread' : ''}',

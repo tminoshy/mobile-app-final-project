@@ -181,9 +181,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             'Use at least 8 characters, including a letter and a number.',
           ),
           const SizedBox(height: 20),
-          const StatePanel(
-            'Guest records upload automatically',
-            detail: 'Your phone records will be merged into your new account.',
+          StatePanel(
+            ref.watch(appProvider).isAccount
+                ? 'Your accounts stay separate'
+                : 'Guest records upload automatically',
+            detail: ref.watch(appProvider).isAccount
+                ? 'After registration, use online data to replace the previous account’s phone records.'
+                : 'Your phone records will be merged into your new account.',
             tone: 'success',
           ),
         ],
@@ -262,6 +266,12 @@ class _DataChoiceScreenState extends ConsumerState<DataChoiceScreen> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appProvider), w = app.workspace;
+    final foreign = app.api.credentials['foreignWorkspace'] == true;
+    if (foreign) merge = false;
+    final lost =
+        w.data.outbox.length +
+        asMap(w.data.settings['pendingWrites']).length +
+        w.recurring.length;
     final online = asMap(app.api.credentials['onlineSummary']);
     return Scaffold(
       appBar: AppBar(
@@ -292,6 +302,13 @@ class _DataChoiceScreenState extends ConsumerState<DataChoiceScreen> {
                 '${online['categoryCount'] ?? online['categories'] ?? 0}',
             'Buckets': '${online['bucketCount'] ?? online['buckets'] ?? 0}',
           }),
+          if (foreign)
+            StatePanel(
+              'These phone records belong to another account',
+              detail:
+                  '$lost unsynced changes, pending saves, and monthly schedules from the previous account will be removed. Use online data to continue.',
+              tone: 'warning',
+            ),
           RadioGroup<bool>(
             groupValue: merge,
             onChanged: (v) {
@@ -299,14 +316,15 @@ class _DataChoiceScreenState extends ConsumerState<DataChoiceScreen> {
             },
             child: Column(
               children: [
-                RadioListTile<bool>(
-                  value: true,
-                  enabled: !busy,
-                  title: const Text('Merge records'),
-                  subtitle: const Caption(
-                    'Recommended · Keep your phone and account records.',
+                if (!foreign)
+                  RadioListTile<bool>(
+                    value: true,
+                    enabled: !busy,
+                    title: const Text('Merge records'),
+                    subtitle: const Caption(
+                      'Recommended · Keep your phone and account records.',
+                    ),
                   ),
-                ),
                 RadioListTile<bool>(
                   value: false,
                   enabled: !busy,

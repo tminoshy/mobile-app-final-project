@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models.dart';
+import 'group_currency.dart';
 import '../../core/money/money.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -156,6 +157,13 @@ class GroupFormScreen extends ConsumerStatefulWidget {
 class _GroupFormScreenState extends ConsumerState<GroupFormScreen> {
   final name = TextEditingController(), description = TextEditingController();
   Json? group;
+  String currency = 'VND';
+  @override
+  void initState() {
+    super.initState();
+    currency = ref.read(appProvider).workspace.defaultCurrency;
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -175,7 +183,15 @@ class _GroupFormScreenState extends ConsumerState<GroupFormScreen> {
           lines: 3,
         ),
         const FieldLabel('Currency'),
-        const KeyValueCard({'Currency': 'USD · US Dollar'}),
+        CurrencyPicker(
+          value: currency,
+          onChanged: widget.id == null
+              ? (v) => setState(() => currency = v)
+              : null,
+        ),
+        const Caption(
+          'All expenses and repayments in a group use its currency.',
+        ),
         const StatePanel(
           'Shared history stays with the group',
           detail:
@@ -195,8 +211,8 @@ class _GroupFormScreenState extends ConsumerState<GroupFormScreen> {
                 widget.id == null ? '/groups' : '/groups/${widget.id}',
                 data: {
                   'name': name.text.trim(),
-                  'description': description.text.trim(),
-                  'currency': 'USD',
+                  'description': encodeDescription(description.text, currency),
+                  'currency': currency,
                   if (group?['version'] != null) 'version': group!['version'],
                 },
               ),
@@ -226,8 +242,9 @@ class _GroupFormScreenState extends ConsumerState<GroupFormScreen> {
         : RemotePanel(
             load: () async {
               group = await ref.read(appProvider).groups.group(widget.id!);
+              currency = groupCurrency(group!);
               name.text = group!['name']?.toString() ?? '';
-              description.text = group!['description']?.toString() ?? '';
+              description.text = visibleDescription(group!);
               return group;
             },
             builder: (context, data, reload) => form(),
@@ -268,6 +285,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         builder: (context, value, reload) {
           final group = asMap(value), full = fullAccess(group);
           final balance = Money.fromJson(group['myBalance']);
+          final currency = groupCurrency(group);
           return PageBody(
             children: [
               Row(
@@ -287,9 +305,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                 ],
               ),
-              if (group['description']?.toString().isNotEmpty == true) ...[
+              if (visibleDescription(group).isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Caption(group['description'].toString()),
+                Caption(visibleDescription(group)),
               ],
               const SizedBox(height: 20),
               if (!full)
@@ -311,6 +329,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   const SizedBox(height: 8),
                   AmountText(
                     balance,
+                    currency: currency,
                     signed: true,
                     size: 32,
                     color: balance >= 0 ? FTColors.success : FTColors.danger,
@@ -318,15 +337,14 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   const SizedBox(height: 8),
                   Caption(
                     balance >= 0
-                        ? 'You are owed ${Money.format(balance)}'
-                        : 'You owe ${Money.format(-balance)}',
+                        ? 'You are owed ${Money.format(balance, currency: currency)}'
+                        : 'You owe ${Money.format(-balance, currency: currency)}',
                   ),
                   Builder(
                     builder: (context) {
-                      final pendingCount = asMap(group['pendingActions'])
-                          .values
-                          .whereType<num>()
-                          .fold<num>(0, (a, b) => a + b);
+                      final pendingCount = asMap(
+                        group['pendingActions'],
+                      ).values.whereType<num>().fold<num>(0, (a, b) => a + b);
                       return pendingCount == 0
                           ? const SizedBox.shrink()
                           : Padding(
@@ -355,6 +373,14 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               ),
               const SizedBox(height: 20),
               if (tab == 'Expenses') ...[
+                ActionButton(
+                  'Monthly group expenses',
+                  secondary: true,
+                  onPressed: () async {
+                    await context.push('/groups/${widget.id}/recurring');
+                    if (mounted) setState(() => epoch++);
+                  },
+                ),
                 if (full)
                   ActionButton(
                     'Add shared expense',
@@ -393,6 +419,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             ),
                             trailing: AmountText(
                               Money.fromJson(e['totalAmount'] ?? e['amount']),
+                              currency: currency,
                               size: 16,
                             ),
                             onTap: () async {
@@ -1038,6 +1065,7 @@ class GroupLifecycleScreen extends ConsumerWidget {
                           'POST',
                           '/groups/$id/${close ? 'close' : 'leave'}',
                         );
+                        await app.workspace.removeGroupSchedules(id);
                         await app.refresh();
                         if (context.mounted) context.go('/groups');
                       }
@@ -1102,6 +1130,7 @@ class RemoveGroupScreen extends ConsumerWidget {
                 return;
               }
               await app.groups.write('DELETE', '/me/groups/$id');
+              await app.workspace.removeGroupSchedules(id);
               await app.workspace.transaction((d) {
                 d.groupCache.removeWhere((k, v) => k.startsWith('/groups/$id'));
               });

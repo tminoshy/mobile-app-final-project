@@ -77,17 +77,21 @@ class BucketFormScreen extends ConsumerStatefulWidget {
 class _BucketFormScreenState extends ConsumerState<BucketFormScreen> {
   final name = TextEditingController(), target = TextEditingController();
   Set<String> selected = {};
+  String currency = 'VND';
   bool initialized = false;
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (initialized) return;
     initialized = true;
-    final raw = ref.read(appProvider).workspace.data.buckets[widget.id];
+    final w = ref.read(appProvider).workspace;
+    currency = w.defaultCurrency;
+    final raw = w.data.buckets[widget.id];
     if (raw != null) {
       final b = Bucket.fromJson(raw);
       name.text = b.name;
-      target.text = Money.input(b.target);
+      currency = b.currency;
+      target.text = Money.input(b.target, currency: currency);
       selected = b.categoryIds.toSet();
     }
   }
@@ -113,6 +117,10 @@ class _BucketFormScreenState extends ConsumerState<BucketFormScreen> {
             name,
             hint: 'e.g. Food',
             onChanged: (_) => setState(() {}),
+          ),
+          CurrencyPicker(
+            value: currency,
+            onChanged: (v) => setState(() => currency = v),
           ),
           LabeledField(
             'Monthly target',
@@ -147,6 +155,9 @@ class _BucketFormScreenState extends ConsumerState<BucketFormScreen> {
             detail:
                 'When a category matches several buckets, you choose which bucket receives the expense.',
           ),
+          const Caption(
+            'Unassigned expenses this month in these categories will be added.',
+          ),
           const SectionTitle('Preview'),
           FTCard(
             children: [
@@ -156,7 +167,7 @@ class _BucketFormScreenState extends ConsumerState<BucketFormScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Monthly target: ${target.text.isEmpty ? r'$0.00' : target.text}',
+                'Monthly target: ${'${target.text.isEmpty ? '0' : target.text} $currency'}',
               ),
               const SizedBox(height: 8),
               Caption('${selected.length} categories selected'),
@@ -168,11 +179,26 @@ class _BucketFormScreenState extends ConsumerState<BucketFormScreen> {
               final b = Bucket(
                 widget.id ?? newId(),
                 name.text.trim(),
-                Money.parse(target.text),
+                Money.parse(target.text, currency: currency),
                 selected.toList(),
+                currency: currency,
               );
-              await app.localMutation(() => w.saveBucket(b));
-              if (context.mounted) context.pop();
+              var added = 0;
+              await app.localMutation(() async {
+                added = await w.saveBucket(b);
+              });
+              if (context.mounted) {
+                if (added > 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Added $added expenses from this month to ${b.name}',
+                      ),
+                    ),
+                  );
+                }
+                context.pop();
+              }
             },
           ),
         ],
@@ -224,8 +250,14 @@ class _BucketDetailScreenState extends ConsumerState<BucketDetailScreen> {
             children: [
               BucketProgressRow(stats),
               const SizedBox(height: 12),
-              AmountText(stats.spent, size: 32),
-              Caption('of ${Money.format(stats.bucket.target)} monthly target'),
+              AmountText(
+                stats.spent,
+                currency: stats.bucket.currency,
+                size: 32,
+              ),
+              Caption(
+                'of ${Money.format(stats.bucket.target, currency: stats.bucket.currency)} monthly target',
+              ),
             ],
           ),
           KeyValueCard({

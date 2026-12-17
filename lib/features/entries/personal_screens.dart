@@ -5,10 +5,12 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models.dart';
+import '../groups/group_currency.dart';
 import '../../core/money/money.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../session/app_controller.dart';
+import '../recurring/recurring_expense.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -18,12 +20,17 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   DateTime month = DateTime.now();
+  String get currency => ref.read(appProvider).workspace.viewCurrency;
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appProvider), w = app.workspace;
     final monthly = w.entries.where((e) => sameMonth(e.occurredAt, month));
-    final income = sumEntries(monthly.where((e) => e.type == 'income'));
-    final spending = sumEntries(monthly.where((e) => e.type == 'expense'));
+    final income = sumEntries(
+      monthly.where((e) => e.type == 'income' && e.currency == currency),
+    );
+    final spending = sumEntries(
+      monthly.where((e) => e.type == 'expense' && e.currency == currency),
+    );
     return PageBody(
       onRefresh: () => app.refresh(propagate: true),
       children: [
@@ -50,6 +57,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           month: month,
           onChanged: (m) => setState(() => month = m),
         ),
+        CurrencyPicker(
+          value: currency,
+          onChanged: (v) async {
+            await ref.read(appProvider).workspace.transaction((d) {
+              d.settings['viewCurrency'] = v;
+            });
+            if (mounted) setState(() {});
+          },
+        ),
+        const SizedBox(height: 12),
         if (app.expired)
           const StatePanel(
             'Sign in to resume syncing',
@@ -66,7 +83,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     children: [
                       const Caption('INCOME'),
                       const SizedBox(height: 4),
-                      AmountText(income, color: FTColors.success),
+                      AmountText(
+                        income,
+                        currency: currency,
+                        color: FTColors.success,
+                      ),
                     ],
                   ),
                 ),
@@ -76,7 +97,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     children: [
                       const Caption('SPENDING'),
                       const SizedBox(height: 4),
-                      AmountText(spending),
+                      AmountText(spending, currency: currency),
                     ],
                   ),
                 ),
@@ -120,27 +141,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             key: ValueKey(
               'home-groups-${app.userId}-${monthKey(month)}-${w.data.settings['lastSyncAt']}',
             ),
-            load: () async => {
-              'overview': await app.groups.read(
-                '/reports/overview',
-                query: {'month': monthKey(month)},
-              ),
-              'groups': await app.groups.groups(),
-            },
+            load: () async => {'groups': await app.groups.groups()},
             builder: (context, data, reload) {
-              final summary = asMap(asMap(data['overview'])['groupSummary']);
-              final owed = summary['youAreOwed'] ?? summary['totalOwedToMe'];
-              final owe = summary['youOwe'] ?? summary['totalIOwe'];
-              final groups = (data['groups'] as List<Json>)
+              final allGroups = (data['groups'] as List<Json>)
                   .where(
                     (g) =>
                         (g['status'] ?? 'active').toString().toLowerCase() ==
                         'active',
                   )
-                  .take(3);
+                  .toList();
+              final totals = <String, List<int>>{};
+              for (final group in allGroups) {
+                final balance = Money.fromJson(group['myBalance']);
+                final amounts = totals.putIfAbsent(
+                  groupCurrency(group),
+                  () => [0, 0],
+                );
+                amounts[balance >= 0 ? 0 : 1] += balance.abs();
+              }
+              final groups = allGroups.take(3);
               return FTCard(
                 children: [
-                  if (owed != null || owe != null) ...[
+                  for (final total in totals.entries) ...[
                     Row(
                       children: [
                         Expanded(
@@ -149,7 +171,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             children: [
                               const Caption('YOU ARE OWED'),
                               AmountText(
-                                Money.fromJson(owed),
+                                total.value[0],
+                                currency: total.key,
                                 size: 20,
                                 color: FTColors.success,
                               ),
@@ -162,7 +185,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             children: [
                               const Caption('YOU OWE'),
                               AmountText(
-                                Money.fromJson(owe),
+                                total.value[1],
+                                currency: total.key,
                                 size: 20,
                                 color: FTColors.danger,
                               ),
@@ -212,6 +236,7 @@ class GroupSummaryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final balance = Money.fromJson(group['myBalance'] ?? 0);
+    final currency = groupCurrency(group);
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const IconBadge(LucideIcons.users),
@@ -221,11 +246,12 @@ class GroupSummaryRow extends StatelessWidget {
       ),
       subtitle: Caption(
         balance >= 0
-            ? 'You are owed ${Money.format(balance)}'
-            : 'You owe ${Money.format(-balance)}',
+            ? 'You are owed ${Money.format(balance, currency: currency)}'
+            : 'You owe ${Money.format(-balance, currency: currency)}',
       ),
       trailing: AmountText(
         balance,
+        currency: currency,
         signed: true,
         size: 14,
         color: balance >= 0 ? FTColors.success : FTColors.danger,
@@ -265,6 +291,7 @@ class EntryRow extends StatelessWidget {
     ),
     trailing: AmountText(
       entry.amount,
+      currency: entry.currency,
       size: 15,
       color: entry.type == 'income' ? FTColors.success : null,
     ),
@@ -317,13 +344,13 @@ class BucketProgressRow extends StatelessWidget {
               children: [
                 Expanded(
                   child: Caption(
-                    '${Money.format(stats.spent)} of ${Money.format(stats.bucket.target)}',
+                    '${Money.format(stats.spent, currency: stats.bucket.currency)} of ${Money.format(stats.bucket.target, currency: stats.bucket.currency)}',
                   ),
                 ),
                 Caption(
                   stats.remaining >= 0
-                      ? '${Money.format(stats.remaining)} left'
-                      : 'Over by ${Money.format(-stats.remaining)}',
+                      ? '${Money.format(stats.remaining, currency: stats.bucket.currency)} left'
+                      : 'Over by ${Money.format(-stats.remaining, currency: stats.bucket.currency)}',
                 ),
               ],
             ),
@@ -336,7 +363,8 @@ class BucketProgressRow extends StatelessWidget {
 
 class EntryFormScreen extends ConsumerStatefulWidget {
   final String? id;
-  const EntryFormScreen({super.key, this.id});
+  final bool monthly;
+  const EntryFormScreen({super.key, this.id, this.monthly = false});
   @override
   ConsumerState<EntryFormScreen> createState() => _EntryFormScreenState();
 }
@@ -345,7 +373,8 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
   final name = TextEditingController(),
       amount = TextEditingController(),
       note = TextEditingController();
-  String type = 'expense';
+  String type = 'expense', currency = 'VND';
+  bool repeat = false;
   String? categoryId, bucketId;
   DateTime date = DateTime.now();
   bool initialized = false, showBucketResult = true;
@@ -355,11 +384,14 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
     if (initialized) return;
     initialized = true;
     final w = ref.read(appProvider).workspace;
+    repeat = widget.monthly;
+    currency = w.defaultCurrency;
     final e = w.data.entries[widget.id];
     if (e != null) {
       final entry = Entry.fromJson(e);
       name.text = entry.name;
-      amount.text = Money.input(entry.amount);
+      currency = entry.currency;
+      amount.text = Money.input(entry.amount, currency: currency);
       note.text = entry.note ?? '';
       type = entry.type;
       date = entry.occurredAt.toLocal();
@@ -377,6 +409,7 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
     final matches = matchingBuckets(
       ref.read(appProvider).workspace.buckets,
       categoryId!,
+      currency: currency,
     );
     bucketId = type == 'expense' && matches.length == 1
         ? matches.first.id
@@ -393,7 +426,7 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
 
   Future<void> chooseBucket() async {
     final w = ref.read(appProvider).workspace;
-    final options = matchingBuckets(w.buckets, categoryId!);
+    final options = matchingBuckets(w.buckets, categoryId!, currency: currency);
     final selected = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -438,7 +471,7 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
     final shared = w.data.entries[widget.id]?['isShared'] == true;
     final matches = categoryId == null
         ? <Bucket>[]
-        : matchingBuckets(w.buckets, categoryId!);
+        : matchingBuckets(w.buckets, categoryId!, currency: currency);
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -469,6 +502,15 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
                 _match();
               }),
             ),
+          CurrencyPicker(
+            value: currency,
+            onChanged: shared
+                ? null
+                : (v) => setState(() {
+                    currency = v;
+                    _match();
+                  }),
+          ),
           LabeledField(
             'Amount',
             amount,
@@ -562,6 +604,12 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
               ],
             ],
           ),
+          if (!shared && widget.id == null && type == 'expense')
+            MonthlyRepeatField(
+              value: repeat,
+              date: date,
+              onChanged: (v) => setState(() => repeat = v),
+            ),
           if (!shared)
             LabeledField('Note (optional)', note, hint: 'Add a note', lines: 3),
           ActionButton(
@@ -579,7 +627,8 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
                 id: widget.id ?? newId(),
                 type: type,
                 name: name.text.trim(),
-                amount: Money.parse(amount.text),
+                amount: Money.parse(amount.text, currency: currency),
+                currency: currency,
                 occurredAt: date.toUtc(),
                 categoryId: categoryId!,
                 bucketId: type == 'income' ? null : bucketId,
@@ -589,7 +638,50 @@ class _EntryFormScreenState extends ConsumerState<EntryFormScreen> {
                 isShared: shared,
                 shared: asMap(old?['shared']),
               );
-              await app.localMutation(() => w.saveEntry(entry));
+              RecurringExpense? schedule;
+              if (repeat && type == 'expense' && widget.id == null) {
+                schedule = RecurringExpense(
+                  id: newId(),
+                  currency: currency,
+                  day: date.day,
+                  next: date,
+                  payload: entry.toJson(),
+                );
+                final now = DateTime.now();
+                final count = schedule.occurrencesUntil(now);
+                if (count > 1) {
+                  if (!context.mounted) return;
+                  final addAll = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: Text('This adds $count past expenses'),
+                      content: const Text(
+                        'Add all past occurrences or start from the next occurrence.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Start from next occurrence'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Add all'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (addAll == null) return;
+                  if (!addAll) schedule = schedule.startingAfter(now);
+                }
+              }
+              await app.localMutation(() async {
+                if (repeat && type == 'expense' && widget.id == null) {
+                  await w.saveRecurring(schedule!);
+                  await w.generateRecurring();
+                } else {
+                  await w.saveEntry(entry);
+                }
+              });
               if (context.mounted) context.pop();
             },
           ),
@@ -639,6 +731,7 @@ class EntryDetailScreen extends ConsumerWidget {
           Center(
             child: AmountText(
               e.amount,
+              currency: e.currency,
               size: 32,
               color: e.type == 'income' ? FTColors.success : null,
             ),
@@ -676,8 +769,10 @@ class EntryDetailScreen extends ConsumerWidget {
                           ? (e.shared['totalAmountCents'] as num) / 100
                           : null),
                 ),
+                currency: e.currency,
               ),
-            if (e.isShared) 'Your share': Money.format(e.amount),
+            if (e.isShared)
+              'Your share': Money.format(e.amount, currency: e.currency),
             if (e.note?.isNotEmpty == true) 'Note': e.note!,
           }),
           if (e.isShared) ...[

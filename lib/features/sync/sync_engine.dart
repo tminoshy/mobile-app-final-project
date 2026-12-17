@@ -1,4 +1,5 @@
 import '../../core/db/workspace_store.dart';
+import '../../core/currency_registry.dart';
 import '../../core/models.dart';
 import '../../core/network/api_error.dart';
 import '../entries/workspace.dart';
@@ -287,6 +288,7 @@ class SyncEngine {
                       ),
                 );
           }
+          restoreRecordCurrencies(d);
           d.settings.remove('fullPullSeen');
         }
       });
@@ -323,12 +325,23 @@ class SyncEngine {
         );
         d.records(pair.key)[id] = {
           ...record,
+          if (pair.key == 'entry' || pair.key == 'bucket')
+            'currency':
+                localCurrency(d, pair.key, id) ??
+                (pair.key == 'entry'
+                    ? asMap(d.settings['groupCurrency'])[asMap(
+                        record['shared'],
+                      )['groupId']]
+                    : null) ??
+                record['currency'] ??
+                'USD',
           // The server nests category/bucket as {id, name} objects on pull,
           // but local code (Entry.fromJson, category/bucket reassignment)
           // reads flat categoryId/bucketId everywhere, matching what the
           // app itself sends on push.
           if (pair.key == 'entry') ...{
-            'categoryId': record['categoryId'] ?? asMap(record['category'])['id'],
+            'categoryId':
+                record['categoryId'] ?? asMap(record['category'])['id'],
             'bucketId': record['bucketId'] ?? asMap(record['bucket'])['id'],
           },
           'dirty': false,
@@ -339,6 +352,7 @@ class SyncEngine {
       final type = marker['recordType'] as String;
       final id = (marker['recordId'] ?? marker['id']) as String;
       d.records(type).remove(id);
+      forgetCurrency(d, type, id);
       d.outbox.removeWhere(
         (o) => o['recordType'] == type && o['recordId'] == id,
       );
@@ -444,9 +458,28 @@ class SyncEngine {
                 .toList()
           : <Json>[];
       String mapped(String id) => categoryIdMap[id]?.toString() ?? id;
+      final schedules = asMap(d.settings['recurringExpenses']);
+      d.settings['recurringExpenses'] = merge
+          ? {
+              for (final pair in schedules.entries)
+                if (asMap(pair.value)['groupId'] == null)
+                  pair.key: {
+                    ...asMap(pair.value),
+                    'payload': {
+                      ...asMap(asMap(pair.value)['payload']),
+                      'categoryId': mapped(
+                        asMap(asMap(pair.value)['payload'])['categoryId']
+                            as String,
+                      ),
+                    },
+                  },
+            }
+          : <String, dynamic>{};
+      if (!merge) d.settings.remove('pendingWrites');
       d.settings['epoch'] = newId();
       d.groupCache = {};
       d.notificationCache.removeWhere((id, n) => n['local'] != true);
+      rememberRecordCurrencies(d);
       d.categories = staged.categories;
       d.buckets = staged.buckets;
       d.entries = staged.entries;
@@ -488,6 +521,7 @@ class SyncEngine {
           d.records(type)[id] = {...payload, 'version': version, 'dirty': true};
         }
       }
+      restoreRecordCurrencies(d);
       d.settings['cursor'] = staged.settings['cursor'];
       d.settings['accountOwned'] = true;
       d.settings.remove('reconcileKey');

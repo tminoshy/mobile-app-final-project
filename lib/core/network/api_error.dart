@@ -18,10 +18,21 @@ class ApiError implements Exception {
       e['code']?.toString() ?? 'SERVER_ERROR',
       e['message']?.toString() ?? 'Something went wrong. Please retry.',
       current: asMap(e['current']),
-      details: asList(e['details']),
+      details: e['details'] is Map
+          ? [asMap(e['details'])]
+          : asList(e['details']),
       httpStatus: httpStatus,
     );
   }
+  String get repaymentMessage {
+    final maximum =
+        current['maxAmount'] ??
+        details.map((d) => d['maxAmount']).where((v) => v != null).firstOrNull;
+    return maximum == null
+        ? 'The amount exceeds what you owe. Refresh the group balance.'
+        : 'The amount exceeds what you owe. Maximum repayment: $maximum.';
+  }
+
   bool get offline => code == 'NETWORK_ERROR';
   String get friendly => switch (code) {
     'NETWORK_ERROR' =>
@@ -30,6 +41,7 @@ class ApiError implements Exception {
       'This was changed elsewhere. Refresh and review the latest version.',
     'INVALID_REFRESH_TOKEN' || 'TOKEN_EXPIRED' || 'UNAUTHORIZED' =>
       'Your session expired. Sign in again to sync your records.',
+    'REPAYMENT_EXCEEDS_DEBT' => repaymentMessage,
     'GROUP_READ_ONLY' => 'This group is read-only.',
     'SHARED_ENTRY_READ_ONLY' => 'Change this expense from its group.',
     'INVITATION_EXPIRED' || 'INVITATION_REVOKED' =>

@@ -178,8 +178,9 @@ Future<void> main() async {
     'rename with reassignment',
   );
   check(
-    w.buckets.single.categoryIds.contains(w.fallbackId),
-    'bucket links reassigned',
+    w.buckets.single.categoryIds.contains(food.id) &&
+        w.entries.every((e) => e.bucketId == null),
+    'rename keeps bucket links and clears incompatible entry assignments',
   );
   await rejects(
     () => w.deleteCategory(w.fallbackId, food.id),

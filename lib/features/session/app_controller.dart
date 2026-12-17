@@ -86,7 +86,7 @@ class AppController extends ChangeNotifier {
     });
     _pollTimer = Timer.periodic(
       const Duration(seconds: 60),
-      (_) => unawaited(poll()),
+      (_) => unawaited(refresh()),
     );
   }
 
@@ -102,8 +102,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refresh({bool propagate = false}) async {
-    if (!signedIn) return;
     try {
+      await workspace.generateRecurring();
+      if (!signedIn) return;
+      await groups.generateRecurring();
       await sync.run();
       try {
         await notifications.bucketAlerts();
@@ -160,7 +162,10 @@ class AppController extends ChangeNotifier {
         },
       ),
     );
-    final previousId = userId;
+    final owner = asMap(workspace.data.settings['user']);
+    final previousId = isAccount
+        ? (owner['id'] ?? owner['userId'] ?? userId).toString()
+        : userId;
     await api.setCredentials({...response, 'awaitingReconciliation': true});
     try {
       final profile = asMap(await api.call('GET', '/me'));
@@ -180,6 +185,9 @@ class AppController extends ChangeNotifier {
       });
       sync.enabled = true;
       await refresh();
+    } else if (isAccount && previousId.isNotEmpty && previousId != userId) {
+      await api.setCredentials({...api.credentials, 'foreignWorkspace': true});
+      // Replacing another account's workspace always needs the explicit data choice.
     } else if (register) {
       await finishReconciliation(merge: true);
     }
@@ -188,12 +196,17 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> finishReconciliation({required bool merge}) async {
+    if (merge && api.credentials['foreignWorkspace'] == true) {
+      throw const FormatException(
+        'Records from another account cannot be merged. Use online data.',
+      );
+    }
     sync.enabled = false;
     await sync.reconcile(merge: merge);
-    await api.setCredentials({
-      ...api.credentials,
-      'awaitingReconciliation': false,
-    });
+    await api.setCredentials(
+      {...api.credentials, 'awaitingReconciliation': false}
+        ..remove('foreignWorkspace'),
+    );
     await workspace.transaction((d) {
       d.settings['user'] = asMap(api.credentials['user']);
       d.settings['sessionExpired'] = false;
@@ -212,7 +225,8 @@ class AppController extends ChangeNotifier {
   Future<bool> prepareSignOut() async {
     await refresh();
     return workspace.data.outbox.isEmpty &&
-        asMap(workspace.data.settings['pendingWrites']).isEmpty;
+        asMap(workspace.data.settings['pendingWrites']).isEmpty &&
+        workspace.recurring.isEmpty;
   }
 
   Future<void> signOut() async {

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models.dart';
+import '../groups/group_currency.dart';
 import '../../core/money/money.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -23,12 +24,15 @@ class GroupBalances extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.read(appProvider);
+    final currency = groupCurrency(group);
     return RemotePanel(
       load: () => app.groups.balances(groupId),
       builder: (context, value, reload) {
         final b = asMap(value);
         final members = asList(b['members'] ?? b['balances']),
-            transfers = asList(b['suggestedRepayments'] ?? b['suggestedTransfers']),
+            transfers = asList(
+              b['suggestedRepayments'] ?? b['suggestedTransfers'],
+            ),
             repayments = asList(b['repayments']);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -42,6 +46,7 @@ class GroupBalances extends ConsumerWidget {
                   subtitle: net >= 0 ? 'Is owed' : 'Owes',
                   trailing: AmountText(
                     net,
+                    currency: currency,
                     signed: true,
                     size: 16,
                     color: net >= 0 ? FTColors.success : FTColors.danger,
@@ -57,9 +62,8 @@ class GroupBalances extends ConsumerWidget {
                 tone: 'success',
               ),
             ...transfers.map((t) {
-              final from =
-                      (asMap(t['from'])['userId'] ?? t['fromUserId'])
-                          .toString(),
+              final from = (asMap(t['from'])['userId'] ?? t['fromUserId'])
+                      .toString(),
                   to = (asMap(t['to'])['userId'] ?? t['toUserId']).toString();
               return FTCard(
                 children: [
@@ -68,7 +72,11 @@ class GroupBalances extends ConsumerWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 8),
-                  AmountText(Money.fromJson(t['amount']), size: 22),
+                  AmountText(
+                    Money.fromJson(t['amount']),
+                    currency: currency,
+                    size: 22,
+                  ),
                   if (fullAccess(group) && from == app.userId)
                     ActionButton(
                       'Record repayment',
@@ -104,7 +112,9 @@ class GroupBalances extends ConsumerWidget {
                   '${asMap(r['from'])['displayName'] ?? r['senderName'] ?? 'Member'} → ${asMap(r['to'])['displayName'] ?? r['receiverName'] ?? 'Member'}',
                   style: const TextStyle(fontSize: 13),
                 ),
-                subtitle: Caption(Money.format(Money.fromJson(r['amount']))),
+                subtitle: Caption(
+                  Money.format(Money.fromJson(r['amount']), currency: currency),
+                ),
                 trailing: StatusBadge(r['status']?.toString() ?? 'Pending'),
                 onTap: () async {
                   await context.push('/groups/$groupId/repayments/${r['id']}');
@@ -144,6 +154,7 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
   final amount = TextEditingController(), note = TextEditingController();
   String? sender, receiver;
   Json? group, balances;
+  String get currency => groupCurrency(group ?? {});
   bool initialized = false;
   @override
   void dispose() {
@@ -158,18 +169,19 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
     balances = await app.groups.balances(widget.groupId);
     if (!initialized) {
       initialized = true;
-      sender = widget.sender ?? app.userId;
+      sender = app.userId;
       receiver = widget.receiver;
-      amount.text = widget.amount == null ? '' : Money.input(widget.amount!);
+      amount.text = widget.amount == null
+          ? ''
+          : Money.input(widget.amount!, currency: currency);
     }
     return group!;
   }
 
   int get outstanding {
-    for (final t
-        in asList(
-          balances?['suggestedRepayments'] ?? balances?['suggestedTransfers'],
-        )) {
+    for (final t in asList(
+      balances?['suggestedRepayments'] ?? balances?['suggestedTransfers'],
+    )) {
       if ((asMap(t['from'])['userId'] ?? t['fromUserId']) == sender &&
           (asMap(t['to'])['userId'] ?? t['toUserId']) == receiver) {
         return Money.fromJson(t['amount']);
@@ -186,7 +198,13 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
       body: RemotePanel(
         load: load,
         builder: (context, data, reload) {
-          final members = asList(group!['members']);
+          final members = asList(
+            group!['members'],
+          ).where(activeMember).toList();
+          final myBalance = Money.fromJson(group!['myBalance']);
+          if (!members.any((m) => app.groups.memberId(m) == receiver)) {
+            receiver = null;
+          }
           return PageBody(
             children: [
               const StatePanel(
@@ -197,7 +215,10 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
               KeyValueCard({
                 'Group': group!['name']?.toString() ?? '',
                 'Sender': app.displayName,
+                'Currency': currency,
               }),
+              if (myBalance >= 0)
+                const StatePanel("You don't owe anyone in this group"),
               const FieldLabel('Receiver'),
               DropdownButtonFormField<String>(
                 initialValue: receiver,
@@ -214,7 +235,10 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
               ),
               const SizedBox(height: 16),
               KeyValueCard({
-                'Suggested outstanding': Money.format(outstanding),
+                'Suggested outstanding': Money.format(
+                  outstanding,
+                  currency: currency,
+                ),
               }),
               LabeledField(
                 'Amount',
@@ -224,8 +248,12 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
               ),
               if (outstanding > 0)
                 TextButton(
-                  onPressed: () =>
-                      setState(() => amount.text = Money.input(outstanding)),
+                  onPressed: () => setState(
+                    () => amount.text = Money.input(
+                      outstanding,
+                      currency: currency,
+                    ),
+                  ),
                   child: const Text('Use full amount'),
                 ),
               LabeledField('Note (optional)', note, lines: 3),
@@ -238,7 +266,7 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
               ),
               ActionButton(
                 'Record repayment',
-                onPressed: fullAccess(group!)
+                onPressed: fullAccess(group!) && myBalance < 0
                     ? () async {
                         if (sender != app.userId) {
                           throw const FormatException(
@@ -250,12 +278,28 @@ class _RepaymentFormScreenState extends ConsumerState<RepaymentFormScreen> {
                             'Choose a different recipient.',
                           );
                         }
-                        final cents = Money.parse(amount.text);
+                        final cents = Money.parse(
+                          amount.text,
+                          currency: currency,
+                        );
+                        if (cents > -myBalance) {
+                          throw FormatException(
+                            'The amount exceeds what you owe. Maximum: ${Money.format(-myBalance, currency: currency)}.',
+                          );
+                        }
+                        if (!members.any(
+                          (m) => app.groups.memberId(m) == receiver,
+                        )) {
+                          throw const FormatException(
+                            'Choose an active recipient.',
+                          );
+                        }
                         final result = asMap(
                           await app.groups
                               .submit('/groups/${widget.groupId}/repayments', {
                                 'toUserId': receiver,
                                 'amount': Money.toJson(cents),
+                                'currency': currency,
                                 'note': note.text.trim(),
                               }),
                         );
@@ -303,11 +347,11 @@ class _RepaymentDetailScreenState extends ConsumerState<RepaymentDetailScreen> {
         },
         builder: (context, value, reload) {
           final r = asMap(value['repayment']), g = asMap(value['group']);
+          final currency = groupCurrency(g);
           final status = (r['status'] ?? 'pending').toString().toLowerCase();
           final full = fullAccess(g);
           final sender =
-                  (asMap(r['from'])['userId'] ?? r['fromUserId']) ==
-                  app.userId,
+                  (asMap(r['from'])['userId'] ?? r['fromUserId']) == app.userId,
               receiver =
                   (asMap(r['to'])['userId'] ?? r['toUserId']) == app.userId;
           final reversal = asMap(r['pendingReversal'] ?? r['reversal']);
@@ -347,7 +391,13 @@ class _RepaymentDetailScreenState extends ConsumerState<RepaymentDetailScreen> {
           return PageBody(
             children: [
               const SizedBox(height: 16),
-              Center(child: AmountText(Money.fromJson(r['amount']), size: 32)),
+              Center(
+                child: AmountText(
+                  Money.fromJson(r['amount']),
+                  currency: currency,
+                  size: 32,
+                ),
+              ),
               const SizedBox(height: 16),
               Center(child: StatusBadge(status)),
               const SizedBox(height: 24),

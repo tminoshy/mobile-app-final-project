@@ -1,6 +1,28 @@
+## Business-rule fixes verified — 2026-12-17
+
+The current checks supersede the earlier sandbox limitations recorded below:
+
+- Formatting and static analysis pass, along with 29 Flutter tests and 77 standalone domain assertions.
+- `flutter run --no-pub -d emulator-5554 --dart-define=API_BASE_URL=http://10.0.2.2:8081` built and installed the debug APK, started the app, and connected its Dart VM service.
+- `./tool/run_demo.sh` rebuilt from Docker cache, confirmed PostgreSQL health, and successfully reran the demo seed on port 8081.
+- `dart tool/verify_currency_sync.dart` passed ten live API checks using two isolated QA accounts: current-month bucket assignment; accepted personal writes; retained VND through sync and both reconciliation modes; preserved group currency on PATCH; cross-member currency metadata and shared entries; repayment maximum errors; and personal fixture cleanup. The completed QA group is closed. QA accounts retain their history; demo accounts are untouched by this check.
+- Regression tests cover currency migration/reset, positive splits, historical bucket edits, ambiguous backfill, schedule reference repairs, catch-up counting, read-only schedule pausing, notification suppression, and login/registration isolation (including a repeated login before reconciliation).
+
+The backend still hardcodes USD currency fields. Personal currency recovery is device-local; another device sees USD for personal records it did not create. Group currency travels in a hidden description marker. Already overwritten currencies cannot be reconstructed. Full interactive multi-user Android UI acceptance and release packaging have not been performed in this pass.
+
+## Earlier validation history
+
 # Validation and remaining environment checks
 
-## Verified in the current environment
+## Backend demo verification — 2026-12-17
+
+With approved GitHub and Docker access, the backend at commit `34418e8` was cloned into `backend/`. The corrected Java 21/Gradle Dockerfile built successfully. `./tool/run_demo.sh` started a separate `finance-tracker-demo` Compose project and PostgreSQL 16, applied Flyway V1, and exposed the healthy API at `http://localhost:8081` (8080 was already occupied).
+
+`tool/seed_demo.py` uses the real public API rather than inserting synthetic authentication records. Database checks found 3 new demo users, 30 personal entries, 2 demo groups, 4 shared expenses, and 1 confirmed repayment. Each user also sees 4 derived group-share entries. The seeded account emails are listed in README; upstream Alice/Bob/Cara hashes are placeholders.
+
+The current backend hardcodes USD. This seed intentionally uses USD, and does not claim server currency persistence or server monthly scheduling. Those limitations are separate from the Flutter features. Android device launch remains unverified.
+
+## Previous Flutter/environment verification
 
 Toolchain: Flutter 3.47.2 stable, Dart 3.13.2, Linux x64. The installed SDK and default caches are read-only in this sandbox, so verification used the writable SDK at `/tmp/finance-flutter` and a writable copy of cached Pub packages at `/tmp/finance-pub-cache`. Those temporary paths are environment workarounds, not project prerequisites.
 
@@ -26,8 +48,8 @@ The 77 standalone checks exercise money parsing, UTC dates, UUID v4, equal/exact
 - **Android native dependencies:** an Android-targeted `flutter build bundle --debug --no-pub` additionally fails when sqlite3 3.9.2 tries to download `libsqlite3.arm.android.so` from GitHub: `Failed host lookup: github.com`. The Linux SQLite artifact was cached and worked in the headless database test.
 - **Device startup:** `flutter run --no-pub --dart-define=API_BASE_URL=http://10.0.2.2:8080` fails to start ADB's listener: `could not install *smartsocket* listener: Operation not permitted`. No Android device launch was verified. `flutter doctor -v` also reports some Android licenses unaccepted.
 - **Network package installation:** a normal `flutter pub get` was attempted but did not complete within 30 seconds; cached offline resolution succeeded. Initial uncached native/build artifacts still need network access.
-- **Backend source:** `./tool/fetch_backend.sh` fails with `Could not resolve host: github.com`; `backend/` is absent.
-- **Backend runtime:** `docker info` reports permission denied on `/var/run/docker.sock`; `./tool/health_check.sh` cannot connect to localhost:8080. The API stack cannot be built or launched here.
+- **Backend source (resolved):** approved network access allowed cloning the pinned repository; see the latest demo verification above.
+- **Backend runtime (resolved):** approved Docker access allowed building and starting the API on port 8081; see the latest demo verification above.
 
 On a machine with writable tool caches, network access, local socket permissions, accepted Android licenses, a connected emulator/device, and Docker daemon access, rerun `./tool/check.sh`, launch with the README command, then start the backend and follow `docs/DEMO.md`. APK compilation, Android plugin behavior, visual acceptance, and real multi-user API integration remain outstanding; the passed headless checks do not establish those results.
 
@@ -43,7 +65,7 @@ Endpoint paths, sync behavior, and authentication rules follow PLAN.md. The plan
 - Roles: lower-case `member`/`admin`; transfer uses `newOwnerId`. Verify backend enum casing.
 - Group detail: `accessMode`, `members`, `myRole`, `pendingActions`, optional `canLeave`/`canClose`. Verify pending-action/checklist shapes and reversal approval flags.
 - Collections accept an array or `items`/`content` wrapper. Notifications additionally accept `notifications`; groups accept `groups`. Verify pagination of expenses/activity/groups against the backend; cursor paging is supported for group collections and notifications; any page/offset pagination still needs contract verification.
-- Compose defaults (Maven/Java/Postgres/JWT properties) require source verification.
+- The Dockerfile now uses the backend Gradle wrapper and Java 21; datasource/JWT settings were verified during live startup.
 
 These are integration assumptions, not confirmed backend compatibility. Server errors remain visible; group mutations are never simulated locally.
 

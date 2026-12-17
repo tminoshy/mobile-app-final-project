@@ -27,7 +27,7 @@ class AccountScreen extends ConsumerWidget {
               Text(
                 clean
                     ? 'Your records are synced. This phone will start with a fresh guest workspace.'
-                    : 'Some records have not synced. Signing out will permanently remove those records from this phone.',
+                    : 'Some records or monthly schedules are saved only on this phone. Signing out will permanently remove them.',
               ),
               if (!clean)
                 CheckboxListTile(
@@ -35,7 +35,7 @@ class AccountScreen extends ConsumerWidget {
                   value: accepted,
                   onChanged: (v) => update(() => accepted = v ?? false),
                   title: const Text(
-                    'I understand unsynced records will be lost.',
+                    'I understand local records and schedules will be lost.',
                   ),
                 ),
             ],
@@ -195,7 +195,24 @@ class AccountScreen extends ConsumerWidget {
               ),
             ),
           ],
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(LucideIcons.repeat),
+            title: const Text('Monthly personal expenses'),
+            trailing: const Icon(LucideIcons.chevronRight, size: 18),
+            onTap: () => context.push('/recurring'),
+          ),
           const SectionTitle('Preferences'),
+          const FieldLabel('Default currency'),
+          CurrencyPicker(
+            value: w.defaultCurrency,
+            onChanged: (v) => perform(
+              context,
+              () => w.transaction((d) {
+                d.settings['defaultCurrency'] = v;
+              }),
+            ),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Bucket alerts'),
